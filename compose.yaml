@@ -1,0 +1,86 @@
+version: "3.9"
+
+name: ${PROJECT_NAME:-wordpress-stack}
+
+services:
+  db:
+    image: mariadb:11
+    container_name: ${PROJECT_NAME:-wp}-db
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${DB_NAME:-wordpress}
+      MARIADB_USER: ${DB_USER:-wpuser}
+      MARIADB_PASSWORD: ${DB_PASSWORD:-wppass}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-changeme-root}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h localhost -u root -p$${MARIADB_ROOT_PASSWORD} || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  wordpress:
+    image: wordpress:php8.2-apache
+    container_name: ${PROJECT_NAME:-wp}-app
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_NAME: ${DB_NAME:-wordpress}
+      WORDPRESS_DB_USER: ${DB_USER:-wpuser}
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:-wppass}
+      # Optional hardenings
+      WORDPRESS_TABLE_PREFIX: ${WP_TABLE_PREFIX:-wp_}
+      APACHE_RUN_USER: www-data
+      APACHE_RUN_GROUP: www-data
+    ports:
+      - "${WP_HTTP_PORT:-8080}:80"
+    volumes:
+      - wp_data:/var/www/html
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost/wp-login.php >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Optional: phpMyAdmin (comment out if not needed)
+  phpmyadmin:
+    image: phpmyadmin:5
+    container_name: ${PROJECT_NAME:-wp}-pma
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      PMA_HOST: db
+      PMA_USER: ${DB_USER:-wpuser}
+      PMA_PASSWORD: ${DB_PASSWORD:-wppass}
+      UPLOAD_LIMIT: 256M
+    ports:
+      - "${PMA_HTTP_PORT:-8081}:80"
+
+  # Optional: wp-cli for admin tasks (runs on demand)
+  wpcli:
+    image: wordpress:cli-php8.2
+    container_name: ${PROJECT_NAME:-wp}-cli
+    depends_on:
+      db:
+        condition: service_healthy
+      wordpress:
+        condition: service_started
+    working_dir: /var/www/html
+    entrypoint: ["bash", "-lc"]  # lets you 'docker compose run wpcli wp ...'
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_NAME: ${DB_NAME:-wordpress}
+      WORDPRESS_DB_USER: ${DB_USER:-wpuser}
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:-wppass}
+    volumes:
+      - wp_data:/var/www/html
+
+volumes:
+  db_data:
+  wp_data:
